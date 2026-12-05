@@ -1273,7 +1273,8 @@ enum SettingsPage: String, CaseIterable { case general, terminal, connection, pr
             else if target == nil, let current = active?.authentication { authentication = current }
             else { authentication = try self.authentication(for: resolvedHost(host)) }
             let downloadTarget = try upload ? nil : DownloadTarget(destination: URL(fileURLWithPath: local))
-            let control = FileTransferControl(); control.preserveFilePermissions = !editorOwned
+            let control = FileTransferControl(limitsEditorDownload: editorOwned && !upload)
+            control.preserveFilePermissions = !editorOwned
             transfers.append(Transfer(host: host, local: downloadTarget?.destination.path ?? local, remote: remote, upload: upload, method: method, overwrite: overwrite, directory: directory, askConflicts: askConflicts, downloadTarget: downloadTarget, authentication: authentication, activity: owner, control: control, editorOwned: editorOwned, editorBaseDigest: editorBaseDigest, completion: completion)); schedule()
         } catch { recordFileFailure(error.localizedDescription, title: upload ? "上传" : "下载", host: host, paths: local + " → " + remote, activity: owner); completion?(false) }
     }

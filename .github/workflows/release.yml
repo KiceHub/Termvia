@@ -20,19 +20,21 @@ jobs:
     timeout-minutes: 30
     env:
       TERMVIA_DIAGNOSTICS: '0'
+      TERMVIA_SIGNING_MODE: adhoc
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Check the installed Rust toolchain
+      - name: Update and check Rust stable
         run: |
-          rustc --version
-          cargo --version
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup run stable rustc --version
+          rustup run stable cargo --version
 
       - name: Build arm64 application
-        run: make app
+        run: rustup run stable make app
 
       - name: Check packaged startup
         shell: bash

@@ -44,19 +44,53 @@ public final class SSHFileClient: Sendable {
                 if path == "~" || path == "~/" { directory = "\"$HOME\"" }
                 else if path.hasPrefix("~/") { directory = "\"$HOME\"/" + (try quote(String(path.dropFirst(2)))) }
                 else { directory = try quote(path.hasPrefix("/") ? path : "./" + path) }
-                return "cd \(directory) || exit 1\n" + listing
+                return "cd \(directory) || exit 1\n" + metadataFunctions + "\n" + listing
             }
         }
         let body = "# termvia-files-v1\nset -f\nPATH=/usr/bin:/bin:/usr/sbin:/sbin\nexport PATH\n" + (try script(operation))
         return "LC_ALL=C sh -c " + (try quote(body))
     }
 
+    // Probe the stat syntax rather than assuming the server's utilities from uname.
+    // Fall back to a numeric size from ls and an epoch timestamp from date.
+    private static let metadataFunctions = #"""
+    if command stat -L -c '%s %Y' . >/dev/null 2>&1; then
+      file_stat() { command stat -L -c '%s %Y' "$1"; }
+    elif command stat -L -f '%z %m' . >/dev/null 2>&1; then
+      file_stat() { command stat -L -f '%z %m' "$1"; }
+    else
+      file_stat() { return 1; }
+    fi
+    unsigned_decimal() {
+      case "$1" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac
+    }
+    file_metadata() {
+      size=- mtime=-
+      if attributes=$(file_stat "$1" 2>/dev/null); then
+        read -r bytes seconds extra <<EOF
+    $attributes
+    EOF
+        if [ -z "$extra" ]; then
+          if unsigned_decimal "$bytes"; then size=$bytes; fi
+          if unsigned_decimal "${seconds#-}"; then mtime=$seconds; fi
+        fi
+      fi
+      if [ "$size" = - ] && [ -f "$1" ] &&
+        fields=$(LS_BLOCK_SIZE=1 BLOCK_SIZE=1 BLOCKSIZE=1 command ls -Ldln "$1" 2>/dev/null); then
+          read -r mode links owner group bytes rest <<EOF
+    $fields
+    EOF
+          case "$mode" in -*) if unsigned_decimal "$bytes"; then size=$bytes; fi ;; esac
+      fi
+      if [ "$mtime" = - ] && [ -e "$1" ] &&
+        seconds=$(command date -r "$1" +%s 2>/dev/null) && unsigned_decimal "${seconds#-}"; then
+          mtime=$seconds
+      fi
+      metadata="$size $mtime"
+    }
+    """#
+
     private static let listing = #"""
-    case "$(uname -s)" in
-      Darwin) platform=Darwin ;;
-      Linux) platform=Linux ;;
-      *) echo 'Unsupported remote file platform' >&2; exit 1 ;;
-    esac
     # Preserve trailing newlines in a directory name through command substitution.
     directory=$(pwd -P && printf '.') || exit 1
     directory=${directory%.}
@@ -76,11 +110,7 @@ public final class SSHFileClient: Sendable {
       elif [ -d "$entry" ]; then kind=directory
       elif [ -f "$entry" ]; then kind=file
       else kind=other; fi
-      if [ "$platform" = Darwin ]; then
-        metadata=$(stat -L -f '%z %m' "$entry" 2>/dev/null) || metadata='- -'
-      else
-        metadata=$(stat -L -c '%s %Y' -- "$entry" 2>/dev/null) || metadata='- -'
-      fi
+      file_metadata "$entry"
       printf '%s\000%s\000%s\000' "${entry#./}" "$kind" "$metadata"
     done
     printf 'termvia-files-end\000'
@@ -127,15 +157,12 @@ public final class SSHFileClient: Sendable {
                   names.insert(Data(fields[index])).inserted,
                   let kindText = String(data: fields[index + 1], encoding: .utf8),
                   let metadata = String(data: fields[index + 2], encoding: .utf8) else { throw malformed() }
-            let parts = metadata.split(separator: " ")
             let kinds = kindText.split(separator: ":", omittingEmptySubsequences: false)
             guard (1...2).contains(kinds.count), let kind = RemoteFileKind(rawValue: String(kinds[0])),
                   kinds.count == 1 || (kind == .symbolicLink && ["file", "directory"].contains(String(kinds[1]))) else { throw malformed() }
             let targetKind = kinds.count == 2 ? RemoteFileKind(rawValue: String(kinds[1])) : nil
-            guard parts.count == 2 else { throw malformed() }
-            let size = UInt64(parts[0]), seconds = TimeInterval(parts[1])
-            guard (size != nil || parts[0] == "-"), (seconds?.isFinite == true || parts[1] == "-") else { throw malformed() }
-            entries.append(RemoteEntry(name: name, path: try FilePaths.child(name, in: path), kind: kind, size: size, modified: seconds.map { Date(timeIntervalSince1970: $0) }, linkTargetKind: targetKind))
+            guard let attributes = Self.decodeMetadata(metadata) else { throw malformed() }
+            entries.append(RemoteEntry(name: name, path: try FilePaths.child(name, in: path), kind: kind, size: attributes.size, modified: attributes.modified, linkTargetKind: targetKind))
         }
         return RemoteDirectory(path: path, entries: entries)
     }
@@ -162,11 +189,8 @@ public final class SSHFileClient: Sendable {
           parent=${parent%.}; parent=${parent%?}
           canonical=${parent%/}/$name
         else exit 1; fi
-        case "$(uname -s)" in
-          Darwin) metadata=$(stat -L -f '%z %m' "$canonical") || exit 1 ;;
-          Linux) metadata=$(stat -L -c '%s %Y' -- "$canonical") || exit 1 ;;
-          *) exit 1 ;;
-        esac
+        \(metadataFunctions)
+        file_metadata "$canonical"
         printf 'termvia-open-v1\\000%s\\000%s\\000%s\\000' "$canonical" "$kind" "$metadata"
         """
         return "LC_ALL=C sh -c " + SSHRoute.shellQuote(script)
@@ -178,10 +202,17 @@ public final class SSHFileClient: Sendable {
         guard fields.count == 4, fields[3].isEmpty,
               let path = String(data: fields[0], encoding: .utf8), path.hasPrefix("/"),
               let text = String(data: fields[1], encoding: .utf8), let kind = RemoteFileKind(rawValue: text), kind == .file || kind == .directory,
-              let metadata = String(data: fields[2], encoding: .utf8) else { throw SFTPFailure.malformed }
+              let metadata = String(data: fields[2], encoding: .utf8),
+              let attributes = Self.decodeMetadata(metadata) else { throw SFTPFailure.malformed }
+        return RemoteEntry(name: (path as NSString).lastPathComponent, path: path, kind: kind, size: attributes.size, modified: attributes.modified)
+    }
+
+    private static func decodeMetadata(_ metadata: String) -> (size: UInt64?, modified: Date?)? {
         let parts = metadata.split(separator: " ")
-        guard parts.count == 2, let size = UInt64(parts[0]), let seconds = TimeInterval(parts[1]), seconds.isFinite else { throw SFTPFailure.malformed }
-        return RemoteEntry(name: (path as NSString).lastPathComponent, path: path, kind: kind, size: size, modified: Date(timeIntervalSince1970: seconds))
+        guard parts.count == 2 else { return nil }
+        let size = UInt64(parts[0]), seconds = TimeInterval(parts[1])
+        guard (size != nil || parts[0] == "-"), (seconds?.isFinite == true || parts[1] == "-") else { return nil }
+        return (size, seconds.map { Date(timeIntervalSince1970: $0) })
     }
 
     private final class Capture: @unchecked Sendable {

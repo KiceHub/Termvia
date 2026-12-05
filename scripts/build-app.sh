@@ -25,14 +25,10 @@ mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
 cp "$bin_dir/Termvia" "$app_dir/Contents/MacOS/Termvia"
 install -m 755 "$bin_dir/termvia-askpass" "$app_dir/Contents/MacOS/termvia-askpass"
 install -m 755 "$bin_dir/termvia-proxy" "$app_dir/Contents/MacOS/termvia-proxy"
-strip -S "$app_dir/Contents/MacOS/termvia-proxy"
-codesign --force --sign - "$app_dir/Contents/MacOS/termvia-proxy"
 # Remove debug symbols and their absolute local build paths before signing.
-strip -S "$app_dir/Contents/MacOS/Termvia" "$app_dir/Contents/MacOS/termvia-askpass"
-codesign --force --sign - "$app_dir/Contents/MacOS/termvia-askpass"
+strip -S "$app_dir/Contents/MacOS/Termvia" "$app_dir/Contents/MacOS/termvia-askpass" "$app_dir/Contents/MacOS/termvia-proxy"
 for helper in termvia-wireguard termvia-ppk; do
     install -m 755 "$rust_bin_dir/$helper" "$app_dir/Contents/MacOS/$helper"
-    codesign --force --sign - "$app_dir/Contents/MacOS/$helper"
 done
 python3 scripts/bundle-rust-licenses.py "$app_dir/Contents/Resources/Rust-Licenses"
 cp Resources/Info.plist "$app_dir/Contents/Info.plist"
@@ -62,5 +58,5 @@ install -m 644 Package.resolved "$app_dir/Contents/Resources/Package.resolved"
 for bundle in "$bin_dir/"*.bundle; do
     if [ -d "$bundle" ]; then cp -R "$bundle" "$app_dir/Contents/Resources/"; fi
 done
-codesign --force --sign - "$app_dir"
+python3 scripts/sign-app.py "$app_dir"
 echo "$app_dir"

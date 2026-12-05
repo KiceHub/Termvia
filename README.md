@@ -2,7 +2,7 @@
 
 A native macOS terminal and SSH client with SFTP/SCP file transfers and host monitoring.
 
-**1.0.0** · Apple Silicon · macOS 27 or later
+**1.0.1** · Apple Silicon · macOS 27 or later
 
 [简体中文](README.zh-CN.md)
 
@@ -22,6 +22,7 @@ Download the ZIP from [Releases](https://github.com/KiceHub/Termvia/releases/lat
 - Drag files from Finder or other windows onto the remote file browser to upload. Drop remote items onto a terminal to insert shell-quoted absolute paths. Upload drops are disabled outside the visible Files panel. Drag-out downloads to other apps are not included; use the download action or the local file pane.
 - Drag hosts and groups to reorder them. The default group stays first.
 - Use the bottom panel to browse files, upload or download through SFTP/SCP, and view transfers or logs. Replacing a remote file keeps its original intact until the upload completes and requires SSH command access to preserve its metadata. Transfers continue when the panel is closed; the bottom-right button reopens them.
+- In SCP mode, the file panel uses a remote shell to list files, sizes, and modification times. Double-click a text file or choose **Edit** from its context menu. Opening uses legacy SCP. Saving also requires SSH command access and a filesystem that supports safe replacement.
 - Open Settings to change terminal behavior, monitoring, login profiles and shortcuts. SSH keep alive is off by default. Use **…** to change language or appearance.
 
 **⌘T** opens a start tab, **⇧⌘T** opens a local terminal, and **⌘,** opens Settings. Hold **⌘Q** to quit.
@@ -35,5 +36,3 @@ Termvia uses its own host-key database and ignores `~/.ssh/config`. Interrupted 
 ## License
 
 [Apache License 2.0](LICENSE). Third-party components and icons retain their own licenses; see [NOTICE](NOTICE).
-
-Builds require Apple Silicon, the macOS 27 SDK, and an installed Rust 1.91 or later toolchain with Cargo for the bundled WireGuard and PPK helpers.

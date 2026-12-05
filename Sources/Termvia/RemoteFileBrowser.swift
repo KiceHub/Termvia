@@ -99,7 +99,7 @@ struct RemoteFileBrowser: View {
         let items = selected(ids)
         if items.isEmpty { directoryActions }
         else {
-            Button(T("打开")) { open(items) }.disabled(items.count != 1 || !ready)
+            Button(T(items.count == 1 && items.first?.displayKind == .file ? "编辑" : "打开")) { open(items) }.disabled(items.count != 1 || !ready)
             Button(T("拷贝文件路径")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(items.map(\.path).joined(separator: "\n"), forType: .string) }
             Button(T("下载到本地目录")) { download(items) }.disabled(!ready || items.contains { $0.kind != .file && $0.kind != .directory }).help(model.localPath)
             Button(T("复制到…")) { begin(.copy, items) }.disabled(!ready || items.contains { $0.kind != .file })

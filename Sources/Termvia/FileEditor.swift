@@ -171,19 +171,18 @@ import TermviaCore
                     else { openExternal(document.url, model: model) }
                     return
                 }
-                let (host, authentication, route) = try model.editorConnection(for: session)
+                let (sourceHost, authentication, route) = try model.editorConnection(for: session)
                 var retained = false
                 defer { if !retained { route.close() } }
                 try Task.checkCancellation()
                 let lease = try authentication.lease(); defer { lease.close() }
                 let method = model.fileProtocol(for: session)
-                let inspection: EditorFileInspection
-                if method == .sftp { inspection = try await lease.inspectFile(entry.path, invocation: model.commands.sftpSubsystem(host)) }
-                else {
-                    let reply = try await lease.run(model.commands.execute(host, command: EditorFileInspection.sshCommand(path: entry.path)), outputLimit: 65536)
-                    guard reply.status == 0 else { throw SSHError.failed(reply.status, reply.output) }
-                    inspection = try EditorFileInspection.decodeSSH(reply.output)
-                }
+                var host = sourceHost
+                host.fileProtocol = method
+                let invocation = try method == .scp
+                    ? model.commands.execute(host, command: SSHCommands.scpSourceCommand(entry.path))
+                    : model.commands.sftpSubsystem(host)
+                let inspection = try await lease.inspectFile(entry.path, invocation: invocation, method: method)
                 lease.confirmAuthentication(); try Task.checkCancellation()
                 let text = try inspection.isText(), downloadOnly = !text || inspection.exceedsEditorLimit
                 if downloadOnly || inspection.needsSizeConfirmation {

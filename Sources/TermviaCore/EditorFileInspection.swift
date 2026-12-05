@@ -57,30 +57,4 @@ public struct EditorFileInspection: Sendable {
         let textual: Set<String> = ["application/json", "application/xml", "application/javascript", "application/x-javascript", "application/x-shellscript", "application/x-empty", "inode/x-empty", "application/toml", "application/yaml", "application/x-yaml", "application/x-ndjson", "image/svg+xml"]
         return mime.hasPrefix("text/") || textual.contains(mime)
     }
-    /// Legacy SCP browsing already requires a POSIX SSH exec channel.
-    public static func sshCommand(path: String) throws -> String {
-        guard path.hasPrefix("/"), !path.contains("\0") else { throw SSHError.invalid("本地和远程路径必须是绝对路径") }
-        let script = """
-        PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH
-        p=\(SSHRoute.shellQuote(path))
-        [ -f "$p" ] && [ ! -L "$p" ] || exit 1
-        case "$(uname -s)" in
-          Darwin) n=$(stat -f '%z' "$p") || exit 1 ;;
-          Linux) n=$(stat -c '%s' -- "$p") || exit 1 ;;
-          *) exit 1 ;;
-        esac
-        printf 'termvia-editor-header-v1 %s\\n' "$n"
-        head -c \(headerLimit) < "$p" | base64
-        printf '\\ntermvia-editor-header-end\\n'
-        """
-        return "LC_ALL=C sh -c " + SSHRoute.shellQuote(script)
-    }
-    public static func decodeSSH(_ output: String) throws -> Self {
-        let start = "termvia-editor-header-v1 ", end = "\ntermvia-editor-header-end"
-        guard let marker = output.range(of: start), let finish = output.range(of: end, range: marker.upperBound..<output.endIndex) else { throw SSHError.invalid("无法检查文件格式") }
-        let payload = output[marker.upperBound..<finish.lowerBound].split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
-        guard payload.count == 2, let size = UInt64(payload[0]),
-              let bytes = Data(base64Encoded: payload[1].filter { !$0.isWhitespace }), bytes.count == min(size, UInt64(headerLimit)) else { throw SSHError.invalid("无法检查文件格式") }
-        return Self(size: size, header: bytes)
-    }
 }

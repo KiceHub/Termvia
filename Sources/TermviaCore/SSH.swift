@@ -177,6 +177,14 @@ public struct SSHCommands: Sendable {
         Invocation(executable: "/usr/bin/sftp", arguments: try options(host, interactive: false) + ["-P", String(host.port), "-b", "-", "--", destination(host, fileOperand: true)], input: Data("ls -la \(try Self.sftpQuote(path))\n".utf8))
     }
     public enum FileProtocol: String, Codable, CaseIterable, Sendable { case sftp = "SFTP", scp = "SCP" }
+    public static func scpSourceCommand(_ path: String) throws -> String {
+        guard path.hasPrefix("/") else { throw SSHError.invalid("本地和远程路径必须是绝对路径") }
+        guard !path.utf8.contains(where: { $0 == 0 || $0 == 10 || $0 == 13 }) else {
+            throw SSHError.invalid("路径包含不支持的控制字符")
+        }
+        let script = #"[ -f "$1" ] && [ ! -L "$1" ] && exec scp -f -- "$1""#
+        return "sh -c " + SSHRoute.shellQuote(script) + " termvia-scp " + SSHRoute.shellQuote(path)
+    }
     public func transfer(_ host: SSHHost, local: String, remote: String, upload: Bool, method: FileProtocol) throws -> Invocation {
         guard local.hasPrefix("/"), remote.hasPrefix("/"), !remote.contains("\n"), !remote.contains("\r"), !remote.contains("\0"), !local.contains("\n"), !local.contains("\r"), !local.contains("\0") else { throw SSHError.invalid("本地和远程路径必须是绝对路径") }
         if method == .sftp {

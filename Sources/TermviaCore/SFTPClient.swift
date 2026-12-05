@@ -90,21 +90,33 @@ public final class SFTPClient: @unchecked Sendable {
         }, onCancel: { control?.cancel(); self.cancel() })
     }
     public func inspectFile(_ path: String, invocation: Invocation) async throws -> EditorFileInspection {
-        try await query(invocation) { try $0.inspectFile(path) }
+        try await sftpQuery(invocation) { try $0.inspectFile(path) }
     }
     public func resolveEntry(_ path: String, invocation: Invocation) async throws -> RemoteEntry {
-        try await query(invocation) { try $0.resolveEntry(path) }
+        try await sftpQuery(invocation) { try $0.resolveEntry(path) }
     }
-    private func query<Value: Sendable>(_ invocation: Invocation, read: @escaping (SFTPChannel) throws -> Value) async throws -> Value {
+    public func inspectSCPFile(_ path: String, invocation: Invocation) async throws -> EditorFileInspection {
+        try await query {
+            var inspection: EditorFileInspection?
+            _ = try self.run(.batch([]), invocation: invocation, scp: .inspect(remote: path) { inspection = $0 })
+            guard let inspection else { throw SFTPFailure.malformed }
+            return inspection
+        }
+    }
+    private func sftpQuery<Value: Sendable>(_ invocation: Invocation, read: @escaping @Sendable (SFTPChannel) throws -> Value) async throws -> Value {
+        try await query {
+            var value: Value?
+            _ = try self.run(.batch([]), invocation: invocation, inspection: { value = try read($0) })
+            guard let value else { throw SFTPFailure.malformed }
+            return value
+        }
+    }
+    private func query<Value: Sendable>(_ read: @escaping @Sendable () throws -> Value) async throws -> Value {
         try await withTaskCancellationHandler(operation: {
             try await withCheckedThrowingContinuation { continuation in
-                DispatchQueue.global(qos: .userInitiated).async { [self] in
-                    do {
-                        var value: Value?
-                        _ = try run(.batch([]), invocation: invocation, inspection: { value = try read($0) })
-                        guard let value else { throw SFTPFailure.malformed }
-                        continuation.resume(returning: value)
-                    } catch { continuation.resume(throwing: error) }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do { continuation.resume(returning: try read()) }
+                    catch { continuation.resume(throwing: error) }
                 }
             }
         }, onCancel: { self.cancel() })
@@ -114,7 +126,7 @@ public final class SFTPClient: @unchecked Sendable {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 DispatchQueue.global(qos: .userInitiated).async { [self] in
                     do {
-                        _ = try run(.batch([]), invocation: invocation, control: control, scp: (local, remote, upload),
+                        _ = try run(.batch([]), invocation: invocation, control: control, scp: .transfer(local: local, remote: remote, upload: upload),
                                     editorSave: editorSave, stagedUpload: stagedUpload)
                         continuation.resume()
                     }
@@ -123,8 +135,12 @@ public final class SFTPClient: @unchecked Sendable {
             }
         }, onCancel: { control.cancel(); self.cancel() })
     }
+    private enum SCPRequest {
+        case transfer(local: String, remote: String, upload: Bool)
+        case inspect(remote: String, receive: (EditorFileInspection) -> Void)
+    }
     private func run(_ operation: SFTPOperation, invocation: Invocation, control: FileTransferControl? = nil,
-                     scp: (String, String, Bool)? = nil, editorSave: Bool = false, stagedUpload: Bool = false,
+                     scp: SCPRequest? = nil, editorSave: Bool = false, stagedUpload: Bool = false,
                      inspection: ((SFTPChannel) throws -> Void)? = nil) throws -> RemoteDirectory? {
         try check()
         let child = Process(), input = Pipe(), output = Pipe(), errors = Pipe()
@@ -163,13 +179,18 @@ public final class SFTPClient: @unchecked Sendable {
         }
         do {
             let checkpoint = { [self] in try check(); try control?.checkpoint() }
-            if let (local, remote, upload) = scp {
+            if let scp {
                 let stream = SCPStream(input: input.fileHandleForWriting, output: output.fileHandleForReading, check: checkpoint, control: control)
-                if editorSave {
-                    if let prefix = invocation.input { try input.fileHandleForWriting.write(contentsOf: prefix) }
-                    try stream.replaceFile(local: local, remote: remote)
-                } else {
-                    try stream.transfer(local: local, remote: remote, upload: upload, stagedUpload: stagedUpload)
+                switch scp {
+                case .inspect(let remote, let receive):
+                    receive(try stream.inspectFile(remote: remote)); try check()
+                case .transfer(let local, let remote, let upload):
+                    if editorSave {
+                        if let prefix = invocation.input { try input.fileHandleForWriting.write(contentsOf: prefix) }
+                        try stream.replaceFile(local: local, remote: remote)
+                    } else {
+                        try stream.transfer(local: local, remote: remote, upload: upload, stagedUpload: stagedUpload)
+                    }
                 }
                 control?.finish(); return nil
             }
@@ -426,6 +447,7 @@ private final class SFTPChannel {
         guard let metadata = try entryAttributes(remote), metadata.kind == .file else {
             throw SSHError.invalid("请选择普通文件；目录和符号链接不自动跟随")
         }
+        if let size = metadata.size { try control?.checkDownloadSize(size) }
         let handle = try openFile(remote, flags: 1)
         var remoteClosed = false
         defer { if !remoteClosed { try? statusRequest(4, fields: [.bytes(handle)]) } }
@@ -441,7 +463,9 @@ private final class SFTPChannel {
             if type == 101 { if try status(&reply) == 1 { break }; throw SFTPFailure.malformed }
             guard type == 103 else { throw SFTPFailure.malformed }
             let bytes = try reply.bytes(); guard !bytes.isEmpty, bytes.count <= 32768 else { throw SFTPFailure.malformed }
-            try file.write(contentsOf: bytes); offset += UInt64(bytes.count); control?.advance(bytes.count)
+            let end = offset + UInt64(bytes.count)
+            try control?.checkDownloadSize(end)
+            try file.write(contentsOf: bytes); offset = end; control?.advance(bytes.count)
         }
         try statusRequest(4, fields: [.bytes(handle)])
         remoteClosed = true

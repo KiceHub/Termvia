@@ -342,12 +342,14 @@ import TermviaCore
             server.close(); Task { @MainActor in self?.close() }
         })
     }
-    func inspectFile(_ path: String, invocation: Invocation) async throws -> EditorFileInspection {
+    func inspectFile(_ path: String, invocation: Invocation, method: SSHCommands.FileProtocol) async throws -> EditorFileInspection {
         guard onClose != nil else { throw CancellationError() }
         let server = server
         return try await withTaskCancellationHandler(operation: {
             var invocation = try await prepareInvocation(invocation); invocation.environment.merge(environment) { _, new in new }
-            return try await SFTPClient().inspectFile(path, invocation: invocation)
+            let client = SFTPClient()
+            if method == .scp { return try await client.inspectSCPFile(path, invocation: invocation) }
+            return try await client.inspectFile(path, invocation: invocation)
         }, onCancel: { [weak self] in server.close(); Task { @MainActor in self?.close() } })
     }
     func resolveEntry(_ path: String, invocation: Invocation, method: SSHCommands.FileProtocol) async throws -> RemoteEntry {

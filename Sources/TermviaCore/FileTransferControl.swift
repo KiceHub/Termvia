@@ -18,6 +18,7 @@ public final class FileTransferControl: @unchecked Sendable {
     private var files = Set<String>()
     private var tick = Date.timeIntervalSinceReferenceDate
     private var preservePermissions = true
+    private let limitsEditorDownload: Bool
     private var progressCallback: (@Sendable (FileTransferProgress) -> Void)?
     public var preserveFilePermissions: Bool {
         get { condition.lock(); defer { condition.unlock() }; return preservePermissions }
@@ -27,7 +28,10 @@ public final class FileTransferControl: @unchecked Sendable {
         get { condition.lock(); defer { condition.unlock() }; return progressCallback }
         set { condition.lock(); progressCallback = newValue; condition.unlock() }
     }
-    public init() {}
+    public init(limitsEditorDownload: Bool = false) { self.limitsEditorDownload = limitsEditorDownload }
+    func checkDownloadSize(_ size: UInt64) throws {
+        if limitsEditorDownload, size > EditorFileInspection.editorLimit { throw SSHError.invalid("仅支持 16 MB 以内的文件") }
+    }
     public var isPaused: Bool { condition.lock(); defer { condition.unlock() }; return paused }
     public var snapshot: FileTransferProgress { condition.lock(); defer { condition.unlock() }; return FileTransferProgress(completed: completed, total: total, bytesPerSecond: 0) }
     public func pause() { condition.lock(); paused = true; condition.unlock() }

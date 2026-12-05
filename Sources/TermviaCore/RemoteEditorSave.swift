@@ -169,7 +169,11 @@ public enum RemoteEditorSave {
         elif "acl" in name:
             raise SystemExit(1)' "$stage"
         }
-        copy_target() { cp -P --preserve=mode,ownership,xattr -- "$target" "$staged"; }
+        copy_target() {
+          if cp -P --preserve=mode,ownership,xattr -- "$target" "$staged" 2>/dev/null; then return; fi
+          # BusyBox cp uses -p; compare_metadata still requires every attribute to match.
+          rm -f "$staged" && cp -Pp "$target" "$staged"
+        }
         compare_attributes() {
           python3 -c 'import os, sys
     def attributes(path):

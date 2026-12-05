@@ -108,7 +108,7 @@ import TermviaCore
             }
         } else {
             let command = upload ? try RemoteUpload.scpCommand(remote: remote, overwrite: overwrite ?? transfer.overwrite)
-                                 : "scp -f -- " + SSHRoute.shellQuote(remote)
+                                 : try SSHCommands.scpSourceCommand(remote)
             let invocation = try commands.execute(host, command: command)
             if let lease {
                 try await lease.performSCP(local: local, remote: remote, upload: upload, invocation: invocation,

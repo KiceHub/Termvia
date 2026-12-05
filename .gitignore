@@ -6,6 +6,7 @@
 !/Makefile
 !/Package.swift
 !/Package.resolved
+!/rust-toolchain.toml
 !/README.md
 !/README.zh-CN.md
 !/.github/
@@ -17,6 +18,7 @@
 /Sources/TermviaProbe/
 /scripts/*
 !/scripts/build-app.sh
+!/scripts/sign-app.py
 !/scripts/build-rust-helpers.sh
 !/scripts/bundle-rust-licenses.py
 !/scripts/install-app.sh
@@ -29,6 +31,7 @@
 
 .DS_Store
 __pycache__/
+/.termvia-signing/
 
 !/RustHelpers/
 /RustHelpers/target/

@@ -78,6 +78,29 @@ final class SCPStream {
         if acknowledgement == 80 { throw RemoteEditorSave.RecoveryFailure.preserved(recoveryPath) }
         try editorAcknowledgement(acknowledgement)
     }
+    private func receiveHeader(remote: String) throws -> (mode: UInt32, size: UInt64) {
+        try sendAck()
+        var record = try line()
+        while record.hasPrefix("T") { try sendAck(); record = try line() }
+        if let status = record.utf8.first, status == 1 || status == 2 {
+            throw SSHError.invalid(String(record.dropFirst()))
+        }
+        let fields = record.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
+        guard fields.count == 3, fields[0].range(of: "^C[0-7]{4}$", options: .regularExpression) != nil,
+              let mode = UInt32(fields[0].dropFirst(), radix: 8), let size = UInt64(fields[1]),
+              String(fields[2]) == (remote as NSString).lastPathComponent else { throw SFTPFailure.malformed }
+        return (mode, size)
+    }
+    func inspectFile(remote: String) throws -> EditorFileInspection {
+        let (_, size) = try receiveHeader(remote: remote)
+        try sendAck()
+        let header = try read(Int(min(size, UInt64(EditorFileInspection.headerLimit))))
+        if UInt64(header.count) == size {
+            try ack(); try sendAck()
+        }
+        // For larger files the caller closes the source after the prefix.
+        return EditorFileInspection(size: size, header: header)
+    }
     func transfer(local: String, remote: String, upload: Bool, stagedUpload: Bool = false) throws {
         let url = URL(fileURLWithPath: local)
         if upload {
@@ -112,19 +135,15 @@ final class SCPStream {
                 try ack(stagedRemote: stagedRemote, commitSent: true)
             }
         } else {
-            try sendAck()
-            var record = try line()
-            while record.hasPrefix("T") { try sendAck(); record = try line() }
-            let fields = record.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: false)
-            guard fields.count == 3, fields[0].range(of: "^C[0-7]{4}$", options: .regularExpression) != nil,
-                  let size = UInt64(fields[1]), String(fields[2]) == (remote as NSString).lastPathComponent else { throw SFTPFailure.malformed }
+            let (mode, size) = try receiveHeader(remote: remote)
+            try control?.checkDownloadSize(size)
             guard FileManager.default.createFile(atPath: local, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw SSHError.invalid("无法打开文件") }
             let file = try FileHandle(forWritingTo: url); defer { try? file.close() }
             control?.beginFile(remote, size: size); try sendAck()
             var left = size
             while left > 0 { try check(); let data = try read(Int(min(left, 32768))); try file.write(contentsOf: data); left -= UInt64(data.count); control?.advance(data.count) }
             try ack(); try sendAck(); try file.synchronize()
-            if control?.preserveFilePermissions != false, let mode = UInt32(fields[0].dropFirst(), radix: 8) { try FileManager.default.setAttributes([.posixPermissions: mode & 0o777], ofItemAtPath: local) }
+            if control?.preserveFilePermissions != false { try FileManager.default.setAttributes([.posixPermissions: mode & 0o777], ofItemAtPath: local) }
         }
     }
 }
